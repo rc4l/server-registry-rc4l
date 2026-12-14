@@ -70,23 +70,33 @@ services:
     restart: always
     ports:
       - "${PORT}:${PORT}/udp"
+      - "127.0.0.1:${PORT}:${PORT}/tcp"
     volumes:
       - ./data:/data
 EOF
 
 if [ -n "$HOST" ]; then
 	mkdir -p "${DIR}/caddy"
+	# The registry sees every browser arrive from Caddy, so Caddy writes the browser's own address into the
+	# path. The registry believes it only from a private address like Caddy's, and limits each address's
+	# sockets and joins by it, so one machine cannot take every browser slot. Caddy runs on the host's
+	# network because Docker without IPv6 hands a container every IPv6 visitor as one address, its own
+	# gateway's, and reaches the registry's WebSocket on the loopback port published above.
+	cat > "${DIR}/Caddyfile" <<EOF
+${HOST} {
+	rewrite * /?from={remote_host}
+	reverse_proxy 127.0.0.1:${PORT}
+}
+EOF
 	cat >> "${DIR}/docker-compose.yml" <<EOF
   caddy:
     image: caddy:2
     container_name: server-registry-caddy
     restart: always
-    command: caddy reverse-proxy --from ${HOST} --to server-registry:${PORT}
-    ports:
-      - "80:80"
-      - "443:443"
+    network_mode: host
     volumes:
       - ./caddy:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
 EOF
 fi
 
