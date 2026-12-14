@@ -15,16 +15,22 @@ set -euo pipefail
 # Refusing is the only answer that is right in both cases.
 VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
-	echo "!! no version given. Usage: deploy.sh <x.y.z>   e.g. deploy.sh 0.1.5" >&2
+	echo "!! no version given. Usage: deploy.sh <version>   e.g. deploy.sh 0.1.6, or an experimental 0.1.6.crossplay.0" >&2
 	exit 2
 fi
-if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-	echo "!! expected a version like 0.1.5, got '${VERSION}'" >&2
+# An experimental image is named <stable>.<series>.<number>, as the engine repo's registry-image workflow counts them.
+# Matched as one string: grep tests each line, so a version with a newline in it passed on its first line.
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[a-z][a-z0-9-]*\.[0-9]+)?$ ]]; then
+	echo "!! expected a version like 0.1.6 or 0.1.6.crossplay.0, got '${VERSION}'" >&2
 	exit 2
 fi
 
 DIR="${SERVER_REGISTRY_DIR:-/srv/server-registry}"
 PORT=15300
+# The registry's DNS name. Given, Caddy takes a certificate for it and passes browser players'
+# WebSocket (wss://<name>/) to the registry's TCP 15300; a browser cannot open a plain socket to it.
+# Remembered in ${DIR}/registry-host, so a CI upgrade, which passes only a version, keeps Caddy.
+HOST="${SERVER_REGISTRY_HOST:-}"
 
 echo "==> ForkUnderA server registry ${VERSION} -> ${DIR}"
 
@@ -38,6 +44,16 @@ else echo "!! neither 'docker compose' nor 'docker-compose' found" >&2; exit 1; 
 # its own volume -- and CI cannot catch it, because the smoke test runs with no mount.
 mkdir -p "${DIR}/data"
 chown -R 1000:1000 "${DIR}/data"
+
+if [ -n "$HOST" ]; then
+	if ! printf '%s' "$HOST" | grep -Eq '^[A-Za-z0-9.-]+$'; then
+		echo "!! expected a DNS name in SERVER_REGISTRY_HOST, got '${HOST}'" >&2
+		exit 2
+	fi
+	printf '%s\n' "$HOST" > "${DIR}/registry-host"
+elif [ -f "${DIR}/registry-host" ]; then
+	HOST="$(head -n1 "${DIR}/registry-host")"
+fi
 
 # Create the four IP lists empty. The daemon runs fine without them, but it logs four
 # "could not open" warnings that read like errors -- and an operator cannot discover which files
@@ -57,6 +73,22 @@ services:
     volumes:
       - ./data:/data
 EOF
+
+if [ -n "$HOST" ]; then
+	mkdir -p "${DIR}/caddy"
+	cat >> "${DIR}/docker-compose.yml" <<EOF
+  caddy:
+    image: caddy:2
+    container_name: server-registry-caddy
+    restart: always
+    command: caddy reverse-proxy --from ${HOST} --to server-registry:${PORT}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy:/data
+EOF
+fi
 
 # Keep the CI forced command in step with the repo, on hosts that use one.
 #
@@ -90,9 +122,14 @@ fi
 # it, but say so -- a silently unreachable registry looks exactly like a broken one.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
 	ufw allow "${PORT}/udp" >/dev/null 2>&1 && echo "==> ufw: opened ${PORT}/udp"
+	if [ -n "$HOST" ]; then
+		ufw allow 80/tcp >/dev/null 2>&1 && ufw allow 443/tcp >/dev/null 2>&1 && echo "==> ufw: opened 80/tcp and 443/tcp for Caddy"
+	fi
 else
 	echo "==> NOTE: ufw not active. Ensure UDP ${PORT} is open (host firewall / provider firewall)"
+	if [ -n "$HOST" ]; then echo "==> NOTE: and TCP 80 and 443, for Caddy's certificate and browser players"; fi
 fi
+if [ -z "$HOST" ]; then echo "==> NOTE: SERVER_REGISTRY_HOST is not set, so browser players cannot reach this registry"; fi
 
 cd "${DIR}"
 $COMPOSE pull
@@ -126,4 +163,10 @@ if [ "$(docker inspect -f '{{.State.Running}}' server-registry 2>/dev/null)" != 
 	show_logs >&2
 	exit 1
 fi
+if [ -n "$HOST" ] && [ "$(docker inspect -f '{{.State.Running}}' server-registry-caddy 2>/dev/null)" != "true" ]; then
+	echo "!! server-registry-caddy is NOT running:" >&2
+	$COMPOSE logs --tail=20 caddy >&2
+	exit 1
+fi
 echo "==> OK: running on UDP ${PORT}"
+if [ -n "$HOST" ]; then echo "==> OK: browser players reach it at wss://${HOST}/"; fi
