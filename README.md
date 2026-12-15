@@ -40,6 +40,13 @@ One line because a browser console cannot paste newlines. Re-run it to upgrade; 
 survive. It is a **one-time** setup — the container carries `restart: always`, so it returns after a
 reboot on its own.
 
+Browser players reach a registry over a WebSocket, which needs a certificate. Give the registry's DNS
+name once and Caddy fetches one and passes `wss://<name>/` to the registry (open TCP 80 and 443):
+
+```
+curl -fsSL https://raw.githubusercontent.com/rc4l/server-registry-rc4l/main/deploy.sh | SERVER_REGISTRY_HOST=registry.example.net bash -s -- <version>
+```
+
 Point a server at it:
 
 ```
