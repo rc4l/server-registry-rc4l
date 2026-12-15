@@ -47,6 +47,8 @@ name once and Caddy fetches one and passes `wss://<name>/` to the registry (open
 curl -fsSL https://raw.githubusercontent.com/rc4l/server-registry-rc4l/main/deploy.sh | SERVER_REGISTRY_HOST=registry.example.net bash -s -- <version>
 ```
 
+On a host that CI deploys to, the Deploy Server Registry workflow's `host` input gives it instead.
+
 Point a server at it:
 
 ```

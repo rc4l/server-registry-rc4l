@@ -11,8 +11,9 @@
 #
 # Two verbs, both read-only or idempotent:
 #
-#   <version>        deploy that image version, 0.1.6 or an experimental 0.1.6.CROSSPLAY.0
-#   logs [minutes]   print recent container logs, IP addresses masked
+#   <version> [<host>]   deploy that image version, 0.1.6 or an experimental 0.1.6.CROSSPLAY.0; with the
+#                        registry's DNS name, Caddy serves browsers wss://<host>/, and later deploys keep it
+#   logs [minutes]       print recent container logs, IP addresses masked
 #
 # `logs` exists because the alternative was a console session, which is what this whole setup was
 # meant to remove. Without it the registry's own log -- the only place that says whether a server's
@@ -52,11 +53,14 @@ case "$REQUEST" in
 		# This is the trust boundary: the string arrives from CI and is about to become an argument, so
 		# it is validated here rather than assumed upstream.
 		# Matched as one string: grep tests each line, so a request with a newline in it passed on its first line.
-		if ! [[ "$REQUEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9-]*\.[0-9]+)?$ ]]; then
-			echo "refused: expected a version like 0.1.6 or 0.1.6.CROSSPLAY.0, got '${REQUEST}'" >&2
+		# The host name takes the characters deploy.sh accepts for SERVER_REGISTRY_HOST, which checks it again.
+		if ! [[ "$REQUEST" =~ ^([0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9-]*\.[0-9]+)?)(\ ([A-Za-z0-9.-]+))?$ ]]; then
+			echo "refused: expected a version like 0.1.6 or 0.1.6.CROSSPLAY.0, then optionally a DNS name, got '${REQUEST}'" >&2
 			exit 2
 		fi
-		echo "==> ci-deploy: requested version ${REQUEST}"
+		version="${BASH_REMATCH[1]}"
+		host="${BASH_REMATCH[4]}"
+		echo "==> ci-deploy: requested version ${version}${host:+ for ${host}}"
 
 		tmp="$(mktemp)"
 		trap 'rm -f "$tmp"' EXIT
@@ -67,7 +71,12 @@ case "$REQUEST" in
 		# script as it is now, not as it was when someone else last asked for it.
 		curl -fsSL -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' \
 			"${DEPLOY_URL}?t=$(date +%s)" -o "$tmp"
-		bash "$tmp" "$REQUEST"
+		# Without a host, deploy.sh keeps the one an earlier deploy remembered.
+		if [ -n "$host" ]; then
+			SERVER_REGISTRY_HOST="$host" bash "$tmp" "$version"
+		else
+			bash "$tmp" "$version"
+		fi
 		;;
 
 	*)
