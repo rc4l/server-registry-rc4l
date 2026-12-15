@@ -15,13 +15,13 @@ set -euo pipefail
 # Refusing is the only answer that is right in both cases.
 VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
-	echo "!! no version given. Usage: deploy.sh <version>   e.g. deploy.sh 0.1.6, or an experimental 0.1.6.crossplay.0" >&2
+	echo "!! no version given. Usage: deploy.sh <version>   e.g. deploy.sh 0.1.6, or an experimental 0.1.6.CROSSPLAY.0" >&2
 	exit 2
 fi
 # An experimental image is named <stable>.<series>.<number>, as the engine repo's registry-image workflow counts them.
 # Matched as one string: grep tests each line, so a version with a newline in it passed on its first line.
-if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[a-z][a-z0-9-]*\.[0-9]+)?$ ]]; then
-	echo "!! expected a version like 0.1.6 or 0.1.6.crossplay.0, got '${VERSION}'" >&2
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9-]*\.[0-9]+)?$ ]]; then
+	echo "!! expected a version like 0.1.6 or 0.1.6.CROSSPLAY.0, got '${VERSION}'" >&2
 	exit 2
 fi
 
@@ -70,9 +70,38 @@ services:
     restart: always
     ports:
       - "${PORT}:${PORT}/udp"
-      - "127.0.0.1:${PORT}:${PORT}/tcp"
     volumes:
       - ./data:/data
+EOF
+
+if [ -n "$HOST" ]; then
+	mkdir -p "${DIR}/caddy"
+	# The registry sees every browser arrive from Caddy, so Caddy writes the browser's own address into the
+	# path. The registry believes it only from a private address like Caddy's, and limits each address's
+	# sockets and joins by it, so one machine cannot take every browser slot. Caddy sees that address
+	# because the network below carries IPv6; without it Docker hands every IPv6 visitor in as one address.
+	cat > "${DIR}/Caddyfile" <<EOF
+${HOST} {
+	rewrite * /?from={remote_host}
+	reverse_proxy server-registry:${PORT}
+}
+EOF
+	cat >> "${DIR}/docker-compose.yml" <<EOF
+  caddy:
+    image: caddy:2
+    container_name: server-registry-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+EOF
+fi
+
+# The networks block goes last, after Caddy's service, so the service is not read as a network.
+cat >> "${DIR}/docker-compose.yml" <<EOF
 
 # [rc4l] IPv6 on the published port, and it has to be here rather than set by hand on the host --
 # this file is rewritten on every deploy, so a manual edit is undone the next time anything ships.
@@ -91,31 +120,6 @@ networks:
       config:
         - subnet: fd00:fa:2::/64
 EOF
-
-if [ -n "$HOST" ]; then
-	mkdir -p "${DIR}/caddy"
-	# The registry sees every browser arrive from Caddy, so Caddy writes the browser's own address into the
-	# path. The registry believes it only from a private address like Caddy's, and limits each address's
-	# sockets and joins by it, so one machine cannot take every browser slot. Caddy runs on the host's
-	# network because Docker without IPv6 hands a container every IPv6 visitor as one address, its own
-	# gateway's, and reaches the registry's WebSocket on the loopback port published above.
-	cat > "${DIR}/Caddyfile" <<EOF
-${HOST} {
-	rewrite * /?from={remote_host}
-	reverse_proxy 127.0.0.1:${PORT}
-}
-EOF
-	cat >> "${DIR}/docker-compose.yml" <<EOF
-  caddy:
-    image: caddy:2
-    container_name: server-registry-caddy
-    restart: always
-    network_mode: host
-    volumes:
-      - ./caddy:/data
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-EOF
-fi
 
 # Keep the CI forced command in step with the repo, on hosts that use one.
 #
@@ -177,7 +181,7 @@ show_logs() {
 	if [ -t 1 ]; then
 		$COMPOSE logs --tail=20
 	else
-		$COMPOSE logs --tail=20 | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g'
+		$COMPOSE logs --tail=20 | sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g; s/([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}|[0-9A-Fa-f:]*::[0-9A-Fa-f:]*/<ip>/g'
 	fi
 }
 

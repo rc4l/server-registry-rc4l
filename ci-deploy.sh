@@ -11,7 +11,7 @@
 #
 # Two verbs, both read-only or idempotent:
 #
-#   <version>        deploy that image version, 0.1.6 or an experimental 0.1.6.crossplay.0
+#   <version>        deploy that image version, 0.1.6 or an experimental 0.1.6.CROSSPLAY.0
 #   logs [minutes]   print recent container logs, IP addresses masked
 #
 # `logs` exists because the alternative was a console session, which is what this whole setup was
@@ -25,8 +25,9 @@ REQUEST="${SSH_ORIGINAL_COMMAND:-}"
 # Addresses are the entire content of the interesting log lines, and this output is bound for a public
 # CI log. Masking here means the host never emits them at all, rather than trusting every future
 # caller to strip them -- the guarantee should not depend on who is asking.
+# IPv6 too, since the registry's network carries it: three or more colons, or a "::", but never a time.
 mask_ips() {
-	sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g'
+	sed -E 's/([0-9]{1,3}\.){3}[0-9]{1,3}/<ip>/g; s/([0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}|[0-9A-Fa-f:]*::[0-9A-Fa-f:]*/<ip>/g'
 }
 
 case "$REQUEST" in
@@ -51,8 +52,8 @@ case "$REQUEST" in
 		# This is the trust boundary: the string arrives from CI and is about to become an argument, so
 		# it is validated here rather than assumed upstream.
 		# Matched as one string: grep tests each line, so a request with a newline in it passed on its first line.
-		if ! [[ "$REQUEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[a-z][a-z0-9-]*\.[0-9]+)?$ ]]; then
-			echo "refused: expected a version like 0.1.6 or 0.1.6.crossplay.0, got '${REQUEST}'" >&2
+		if ! [[ "$REQUEST" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9-]*\.[0-9]+)?$ ]]; then
+			echo "refused: expected a version like 0.1.6 or 0.1.6.CROSSPLAY.0, got '${REQUEST}'" >&2
 			exit 2
 		fi
 		echo "==> ci-deploy: requested version ${REQUEST}"
@@ -70,7 +71,7 @@ case "$REQUEST" in
 		;;
 
 	*)
-		echo "refused: expected a version like 0.1.6 or 0.1.6.crossplay.0, or 'logs [minutes]'; got '${REQUEST}'" >&2
+		echo "refused: expected a version like 0.1.6 or 0.1.6.CROSSPLAY.0, or 'logs [minutes]'; got '${REQUEST}'" >&2
 		exit 2
 		;;
 esac

@@ -12,27 +12,36 @@
 # the host was running 0.1.4 while this said 0.0.3.
 services:
   server-registry:
-    image: ghcr.io/rc4l/forkundera-server-registry:0.1.5
+    image: ghcr.io/rc4l/forkundera-server-registry:0.1.6.CROSSPLAY.0
     container_name: server-registry
     restart: always          # survives reboots -- deployment is one-time, not per-boot
     ports:
       - "15300:15300/udp"    # the port is compiled in (DEFAULT_SERVERREGISTRY_PORT); remap host-side only
-      - "127.0.0.1:15300:15300/tcp"  # the WebSocket, for Caddy alone
     volumes:
       - ./data:/data         # the four IP lists; re-read every 15 min, so edits need no restart
-  # Browser players' wss://registry.cantstopscrolling.net/, passed to the registry's TCP 15300.
-  # deploy.sh writes this when SERVER_REGISTRY_HOST names the registry.
+  # Browser players' wss://registry.cantstopscrolling.net/, passed to the registry's TCP 15300, which
+  # only Caddy reaches. deploy.sh writes this when SERVER_REGISTRY_HOST names the registry.
   # Its Caddyfile writes each browser's address into the path, which the registry limits sockets and joins by:
   #   registry.cantstopscrolling.net {
   #     rewrite * /?from={remote_host}
-  #     reverse_proxy 127.0.0.1:15300
+  #     reverse_proxy server-registry:15300
   #   }
-  # On the host's network, since Docker without IPv6 would show it every IPv6 browser as its gateway's address.
   caddy:
     image: caddy:2
     container_name: server-registry-caddy
     restart: always
-    network_mode: host
+    ports:
+      - "80:80"
+      - "443:443"
     volumes:
       - ./caddy:/data
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+
+# IPv6 on the network, so the registry and Caddy see each visitor's own IPv6 address rather than one
+# internal one. Needs "ipv6": true and "ip6tables": true in /etc/docker/daemon.json on the host.
+networks:
+  default:
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:fa:2::/64
